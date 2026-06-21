@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0b0d" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Tell Vale" />
+  <title>Tell Vale</title>
+  <style>
+    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100svh; background: #0b0b0d; color: #f5f5f7; display: grid; place-items: center; padding: max(22px, env(safe-area-inset-top)) 18px max(28px, env(safe-area-inset-bottom)); }
+    main { width: min(100%, 620px); }
+    .eyebrow { color: #9d9da5; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 10px; }
+    h1 { margin: 0 0 8px; font-size: clamp(38px, 10vw, 62px); line-height: .95; letter-spacing: -.045em; }
+    .sub { color: #a8a8b0; line-height: 1.45; margin: 0 0 24px; }
+    textarea { width: 100%; min-height: 230px; resize: vertical; border: 1px solid #2c2c33; border-radius: 22px; background: #151519; color: #fff; padding: 20px; font: inherit; font-size: 18px; line-height: 1.45; outline: none; box-shadow: inset 0 1px 0 rgba(255,255,255,.035); }
+    textarea:focus { border-color: #666675; box-shadow: 0 0 0 4px rgba(145,145,170,.12); }
+    .row { display: grid; grid-template-columns: 1fr auto; gap: 12px; margin-top: 14px; }
+    button { border: 0; border-radius: 18px; min-height: 58px; padding: 0 22px; font: inherit; font-weight: 750; font-size: 17px; cursor: pointer; }
+    #send { background: #f5f5f7; color: #0b0b0d; }
+    #speak { background: #24242a; color: #f5f5f7; width: 58px; padding: 0; }
+    button:disabled { opacity: .48; cursor: default; }
+    #status { min-height: 52px; margin-top: 16px; border-radius: 16px; padding: 14px 16px; background: transparent; color: #a8a8b0; line-height: 1.4; overflow-wrap: anywhere; }
+    #status.ok { background: #11251a; color: #9ff0bb; }
+    #status.error { background: #2a1517; color: #ffafb5; }
+    .hint { color: #6f6f78; font-size: 13px; line-height: 1.45; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Tuan OS · direct intake</div>
+    <h1>Tell Vale.</h1>
+    <p class="sub">Speak or type naturally. No labels, projects or routing. Your exact wording is preserved.</p>
+    <textarea id="input" maxlength="12000" autofocus enterkeyhint="send" placeholder="What just happened, what needs doing, or what do you want Vale to handle?"></textarea>
+    <div class="row">
+      <button id="send" type="button">Capture</button>
+      <button id="speak" type="button" aria-label="Start voice input" title="Voice input">🎙️</button>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <div class="hint">On iPhone, the keyboard microphone is the most reliable dictation method. Failed submissions keep the same event ID so retrying cannot create duplicates.</div>
+  </main>
+  <script>
+    const endpoint = 'https://afahmilxsqesgzzxptcv.supabase.co/functions/v1/tell-vale';
+    const input = document.getElementById('input');
+    const send = document.getElementById('send');
+    const speak = document.getElementById('speak');
+    const statusBox = document.getElementById('status');
+    const key = location.hash.slice(1);
+    const draftKey = 'tell-vale-draft';
+    const eventKey = 'tell-vale-client-event-id';
+
+    input.value = localStorage.getItem(draftKey) || '';
+    input.addEventListener('input', () => localStorage.setItem(draftKey, input.value));
+
+    function setStatus(message, kind = '') {
+      statusBox.className = kind;
+      statusBox.textContent = message;
+    }
+
+    async function capture() {
+      const rawInput = input.value.trim();
+      if (!key) {
+        setStatus('This Tell Vale link is missing its private access key.', 'error');
+        return;
+      }
+      if (!rawInput) {
+        setStatus('Say or type something first.', 'error');
+        input.focus();
+        return;
+      }
+
+      let clientEventId = localStorage.getItem(eventKey);
+      if (!clientEventId) {
+        clientEventId = crypto.randomUUID();
+        localStorage.setItem(eventKey, clientEventId);
+      }
+
+      send.disabled = true;
+      speak.disabled = true;
+      setStatus('Capturing…');
+
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-vale-key': key },
+          body: JSON.stringify({ input: rawInput, client_event_id: clientEventId })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Capture failed');
+
+        input.value = '';
+        localStorage.removeItem(draftKey);
+        localStorage.removeItem(eventKey);
+        const shortReceipt = String(data.receipt_id).slice(0, 8);
+        setStatus((data.duplicate ? 'Already captured' : 'Captured') + ' ✓  Receipt ' + shortReceipt, 'ok');
+        input.focus();
+      } catch (error) {
+        setStatus('Not captured yet. Your draft is safe—tap Capture again. ' + error.message, 'error');
+      } finally {
+        send.disabled = false;
+        speak.disabled = false;
+      }
+    }
+
+    send.addEventListener('click', capture);
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'en-AU';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      let baseText = '';
+
+      speak.addEventListener('click', () => {
+        baseText = input.value.trim();
+        setStatus('Listening…');
+        recognition.start();
+      });
+      recognition.onresult = (event) => {
+        let transcript = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) transcript += event.results[i][0].transcript;
+        input.value = [baseText, transcript].filter(Boolean).join(baseText ? ' ' : '');
+        localStorage.setItem(draftKey, input.value);
+      };
+      recognition.onend = () => setStatus('Voice captured locally. Tap Capture to send.');
+      recognition.onerror = () => setStatus('Voice button unavailable—use the iPhone keyboard microphone.', 'error');
+    } else {
+      speak.hidden = true;
+      document.querySelector('.row').style.gridTemplateColumns = '1fr';
+    }
+  </script>
+</body>
+</html>
